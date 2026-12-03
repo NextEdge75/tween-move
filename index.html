@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Daily Move">
+<meta name="theme-color" content="#111">
+<title>Daily Move</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#111;color:#fff;font-family:"Baloo 2",system-ui,sans-serif;overflow:hidden;touch-action:manipulation}
+#stage{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#111}
+video#cam{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px)}
+.hidden{display:none!important}
+#home{background:var(--c,#F5A623);color:var(--ink,#3a2300);justify-content:space-between}
+.flame{font-size:22px;font-weight:800;background:rgba(255,255,255,.55);border-radius:40px;padding:6px 18px;align-self:flex-start}
+.kind{font-size:18px;font-weight:500;letter-spacing:.5px;opacity:.8}
+.name{font-size:clamp(44px,13vw,72px);line-height:.95;font-weight:800;margin:6px 0 10px}
+.how{font-size:19px;max-width:320px;line-height:1.3}
+.big{font:800 34px "Baloo 2",sans-serif;border:0;border-radius:999px;background:var(--ink,#3a2300);color:var(--c,#F5A623);width:100%;max-width:340px;padding:18px 0;cursor:pointer}
+.small{font:500 17px "Baloo 2",sans-serif;background:none;border:0;color:inherit;text-decoration:underline;margin-top:12px;cursor:pointer}
+.status{font-size:14px;opacity:.75;margin-top:8px;min-height:20px}
+#pauseBtn{position:fixed;right:max(16px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 16px);width:56px;height:56px;border-radius:50%;border:0;background:rgba(0,0,0,.45);color:#fff;font-size:26px}
+#end{background:#111;justify-content:space-between}
+#end video{width:100%;max-width:420px;flex:1;min-height:0;object-fit:contain;border-radius:18px;margin:14px 0}
+.row{display:flex;gap:12px;width:100%;max-width:420px}
+.row button{flex:1;font-size:22px;padding:14px 0}
+.stat{font-size:20px}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<canvas id="stage"></canvas>
+
+<div id="home" class="screen">
+  <div class="flame" id="homeStreak">🔥 0</div>
+  <div>
+    <div class="kind" id="homeKind">Today's challenge</div>
+    <div class="name" id="homeName">Emoji storm</div>
+    <div class="how" id="homeHow">Jump and reach to pop every emoji</div>
+  </div>
+  <div style="width:100%;display:flex;flex-direction:column;align-items:center">
+    <button class="big" id="goBtn">Go!</button>
+    <button class="small hidden" id="bonusBtn">Bonus round</button>
+    <div class="status" id="status">Getting body tracking ready…</div>
+  </div>
+</div>
+
+<button id="pauseBtn" class="hidden" aria-label="Pause">⏸</button>
+
+<div id="end" class="screen hidden">
+  <div class="stat" id="endStat"></div>
+  <video id="replay" playsinline loop muted></video>
+  <div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:12px">
+    <div class="row"><button class="big" id="saveBtn">Save video</button></div>
+    <div class="row"><button class="big" id="againBtn" style="background:#333;color:#fff">Again</button><button class="big" id="doneBtn" style="background:#333;color:#fff">Done</button></div>
+  </div>
+</div>
+
+<script type="module">
+{
+const $ = id => document.getElementById(id);
+const cvs = $('stage'), g = cvs.getContext('2d'), cam = $('cam');
+
+const KINDS = {
+  pop:    {label:'Pop it',       c:'#F5A623', ink:'#3a2300', how:'Jump, reach and kick to pop every emoji'},
+  shadow: {label:'Shadow match', c:'#2BC4A0', ink:'#04342C', how:'Copy the ghost pose to win each beat'},
+  dare:   {label:'Dare drop',    c:'#F06292', ink:'#4B1528', how:'Do each dare on the beat. Go big!'}
+};
+const WASH = {
+  none:null, pink:['#ff3d9a','overlay',.55], gold:['#ffb300','soft-light',.7], ice:['#4fc3f7','overlay',.55],
+  purple:['#8e24aa','overlay',.6], green:['#76ff03','overlay',.45], mono:['#808080','saturation',1], red:['#ff1744','overlay',.55]
+};
+
+const T = [
+ {id:'storm', kind:'pop', name:'Emoji storm', bpm:112, prog:[0,7,9,5], segs:[
+   {beats:6, wash:'pink',  targets:[['⭐',.2,.12],['💖',.8,.14],['🌈',.5,.06]]},
+   {beats:6, wash:'gold',  targets:[['🍩',.12,.62],['🦄',.88,.6],['✨',.5,.1]]},
+   {beats:6, wash:'ice',   targets:[['👟',.18,.9],['👟',.82,.9],['🎈',.5,.08]]},
+   {beats:6, wash:'purple',targets:[['💎',.1,.3],['💎',.9,.3],['👑',.5,.05],['⚡',.5,.88]]}]},
+ {id:'xmas', kind:'pop', name:'Present catch', bpm:118, prog:[0,5,7,0], segs:[
+   {beats:6, wash:'red',   targets:[['🎁',.15,.15],['🎄',.85,.15],['⭐',.5,.05]]},
+   {beats:6, wash:'ice',   targets:[['❄️',.1,.5],['❄️',.9,.5],['☃️',.5,.08]]},
+   {beats:6, wash:'gold',  targets:[['🔔',.2,.9],['🔔',.8,.9],['🎅',.5,.05]]},
+   {beats:6, wash:'green', targets:[['🍪',.1,.2],['🥛',.9,.2],['🎁',.25,.88],['🎁',.75,.88]]}]},
+ {id:'queen', kind:'shadow', name:'Queen poses', bpm:104, prog:[9,5,0,7], segs:[
+   {beats:4, pose:'up',    word:'Queen 👑', wash:'purple'},
+   {beats:4, pose:'flex',  word:'Strong 💪', wash:'pink'},
+   {beats:4, pose:'star',  word:'Star ⭐', wash:'gold'},
+   {beats:4, pose:'crown', word:'Icon ✨', wash:'ice'},
+   {beats:4, pose:'disco', word:'Legend 🔥', wash:'red'},
+   {beats:4, pose:'tpose', word:'Slay 💅', wash:'green'}]},
+ {id:'robot', kind:'shadow', name:'Robot freeze', bpm:120, prog:[0,3,5,7], segs:[
+   {beats:4, pose:'tpose', word:'Beep 🤖', wash:'ice'},
+   {beats:4, pose:'hips',  word:'Boop', wash:'mono'},
+   {beats:4, pose:'disco', word:'Glitch ⚡', wash:'green'},
+   {beats:4, pose:'up',    word:'Power up', wash:'purple'},
+   {beats:4, pose:'flex',  word:'Mega bot', wash:'red'},
+   {beats:4, pose:'star',  word:'Online ✅', wash:'gold'}]},
+ {id:'drop', kind:'dare', name:'Beat drop', bpm:124, prog:[0,7,9,5], segs:[
+   {beats:4, word:'JUMP!', wash:'pink'},  {beats:4, word:'SPIN!', wash:'ice'},
+   {beats:4, word:'SQUAT!', wash:'gold'}, {beats:4, word:'HIGH KNEES!', wash:'green'},
+   {beats:4, word:'STAR JUMPS!', wash:'purple'}, {beats:4, word:'FREEZE!', wash:'mono'},
+   {beats:4, word:'DANCE!', wash:'red'}]},
+ {id:'sleepover', kind:'dare', name:'Sleepover dare', bpm:116, prog:[5,0,7,9], segs:[
+   {beats:4, word:'RUN ON THE SPOT!', wash:'gold'}, {beats:4, word:'FROG JUMPS!', wash:'green'},
+   {beats:4, word:'AIR GUITAR!', wash:'purple'}, {beats:4, word:'KICK KICK!', wash:'pink'},
+   {beats:4, word:'WIGGLE!', wash:'ice'}, {beats:4, word:'BIGGEST JUMP!', wash:'red'},
+   {beats:4, word:'STRIKE A POSE!', wash:'none'}]}
+];
+
+/* ghost poses: x,y in shoulder widths from the shoulder centre, y down */
+const POSES = {
+  up:   {le:[-.6,-.9], lw:[-.45,-1.9], re:[.6,-.9], rw:[.45,-1.9], la:[-.45,4.6], ra:[.45,4.6]},
+  flex: {le:[-1.2,0], lw:[-1.2,-.95], re:[1.2,0], rw:[1.2,-.95], la:[-.45,4.6], ra:[.45,4.6]},
+  star: {le:[-1.1,-.6], lw:[-1.7,-1.35], re:[1.1,-.6], rw:[1.7,-1.35], la:[-1.25,4.4], ra:[1.25,4.4]},
+  crown:{le:[-1,-.6], lw:[-.35,-1.2], re:[1,-.6], rw:[.35,-1.2], la:[-.45,4.6], ra:[.45,4.6]},
+  disco:{le:[-1,-.8], lw:[-1.35,-1.75], re:[1,.7], rw:[1.4,1.4], la:[-.6,4.6], ra:[.6,4.6]},
+  tpose:{le:[-1.25,0], lw:[-2.1,0], re:[1.25,0], rw:[2.1,0], la:[-.45,4.6], ra:[.45,4.6]},
+  hips: {le:[-1.15,.8], lw:[-.65,1.55], re:[1.15,.8], rw:[.65,1.55], la:[-.6,4.6], ra:[.6,4.6]}
+};
+
+/* storage: kept only on this phone */
+const store = {
+  get(){ try{ return JSON.parse(localStorage.getItem('dm-history')||'[]') }catch(e){ return [] } },
+  add(rec){ try{ const h=store.get(); h.push(rec); localStorage.setItem('dm-history',JSON.stringify(h)) }catch(e){} }
+};
+const dayStr = d => { const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,'0'), dd=String(d.getDate()).padStart(2,'0'); return `${y}-${m}-${dd}` };
+function streakInfo(){
+  const days = new Set(store.get().map(r=>r.d));
+  const d = new Date(); const today = dayStr(d);
+  let n=0; const c=new Date(d);
+  if(!days.has(today)) c.setDate(c.getDate()-1);
+  while(days.has(dayStr(c))){ n++; c.setDate(c.getDate()-1) }
+  return {n, doneToday:days.has(today)};
+}
+function todaysIndex(offset=0){
+  const d=new Date(); const n=Math.floor(new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()/864e5);
+  return ((n+offset)%T.length+T.length)%T.length;
+}
+
+let tpl = T[todaysIndex()], bonus = 0;
+const pick=new URLSearchParams(location.search).get('t'); if(pick&&T.find(x=>x.id===pick)) tpl=T.find(x=>x.id===pick);
+function showHome(){
+  const s=streakInfo(), k=KINDS[tpl.kind];
+  const home=$('home'); home.style.setProperty('--c',k.c); home.style.setProperty('--ink',k.ink);
+  $('homeStreak').textContent = `🔥 ${s.n}`;
+  $('homeKind').textContent = bonus? 'Bonus round' : (s.doneToday? 'Done today! Want another go?' : `Today's challenge · ${k.label}`);
+  $('homeName').textContent = tpl.name; $('homeHow').textContent = k.how;
+  $('bonusBtn').classList.toggle('hidden', !s.doneToday);
+  home.classList.remove('hidden'); $('end').classList.add('hidden'); $('pauseBtn').classList.add('hidden');
+}
+
+/* body tracking */
+let pose=null, lm=null, lastLm=null;
+(async()=>{
+  try{
+    const v = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    const fs = await v.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    pose = await v.PoseLandmarker.createFromOptions(fs,{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate:'GPU'},
+      runningMode:'VIDEO', numPoses:1});
+    $('status').textContent='Body tracking ready';
+  }catch(e){ $('status').textContent='Body tracking is off: tap the emojis instead'; }
+})();
+
+/* canvas + camera */
+let W=0,H=0;
+function size(){ const dpr=Math.min(2,devicePixelRatio||1); W=Math.round(Math.min(720,innerWidth*dpr)); H=Math.round(W*innerHeight/innerWidth); cvs.width=W; cvs.height=H; }
+addEventListener('resize',size); size();
+let camReady=false;
+async function startCam(){
+  if(camReady) return;
+  const s = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:720},height:{ideal:1280}},audio:false});
+  cam.srcObject=s; await cam.play(); camReady=true;
+}
+function fit(){ const vw=cam.videoWidth||720, vh=cam.videoHeight||1280, sc=Math.max(W/vw,H/vh); return {sc, ox:(W-vw*sc)/2, oy:(H-vh*sc)/2, vw, vh}; }
+function P(i){ if(!lm||!lm[i]||(lm[i].visibility??1)<.4) return null; const f=fit(); return [(1-lm[i].x)*f.vw*f.sc+f.ox, lm[i].y*f.vh*f.sc+f.oy]; }
+function body(){
+  const ls=P(11), rs=P(12); if(!ls||!rs) return null;
+  return {cx:(ls[0]+rs[0])/2, cy:(ls[1]+rs[1])/2, sw:Math.max(30,Math.hypot(ls[0]-rs[0],ls[1]-rs[1]))};
+}
+
+/* sound: made in the app, so it's royalty-free */
+let ac=null, master=null, dest=null;
+function audio(){
+  if(ac) return;
+  ac = new (window.AudioContext||window.webkitAudioContext)();
+  master = ac.createGain(); master.gain.value=.8; master.connect(ac.destination);
+  try{ dest = ac.createMediaStreamDestination(); master.connect(dest); }catch(e){ dest=null }
+}
+const hz = n => 440*Math.pow(2,(n-9)/12);
+function tone(t,f,d,type='sine',v=.3,slide=0){
+  const o=ac.createOscillator(), e=ac.createGain(); o.type=type; o.frequency.setValueAtTime(f,t);
+  if(slide) o.frequency.exponentialRampToValueAtTime(slide,t+d);
+  e.gain.setValueAtTime(v,t); e.gain.exponentialRampToValueAtTime(.001,t+d); o.connect(e).connect(master); o.start(t); o.stop(t+d+.02);
+}
+function noise(t,d,v,hp){
+  const b=ac.createBuffer(1,ac.sampleRate*d,ac.sampleRate), a=b.getChannelData(0); for(let i=0;i<a.length;i++) a[i]=Math.random()*2-1;
+  const s=ac.createBufferSource(), f=ac.createBiquadFilter(), e=ac.createGain(); s.buffer=b; f.type='highpass'; f.frequency.value=hp;
+  e.gain.setValueAtTime(v,t); e.gain.exponentialRampToValueAtTime(.001,t+d); s.connect(f).connect(e).connect(master); s.start(t);
+}
+function scheduleMusic(t0,spb,beats,prog){
+  for(let b=0;b<beats;b++){
+    const t=t0+b*spb;
+    if(b<4){ tone(t, b==3?1320:880, .12,'square',.18); continue; }
+    const bar=Math.floor((b-4)/4), root=prog[bar%prog.length];
+    tone(t,150,.25,'sine',.9,45);
+    if(b%2) noise(t,.18,.35,1500);
+    noise(t,.05,.12,7000); noise(t+spb/2,.05,.08,7000);
+    if(b%4==0){ [0,4,7].forEach(i=>tone(t,hz(root+i+12),spb*3.6,'triangle',.07)); tone(t,hz(root-12),spb*1.8,'sawtooth',.06); }
+    if(b%4==2) tone(t,hz(root-12),spb*1.8,'sawtooth',.06);
+    tone(t+spb/2,hz(root+[12,16,19,24][b%4]),.12,'square',.04);
+  }
+}
+const popSound = () => { if(ac&&ac.state==='running'){ const t=ac.currentTime; tone(t,600,.12,'square',.2,1400); } };
+const winSound = () => { if(ac&&ac.state==='running'){ const t=ac.currentTime; [0,4,7,12].forEach((n,i)=>tone(t+i*.06,hz(n+24),.25,'triangle',.18)); } };
+
+/* run state */
+let run=null;
+function buildRun(){
+  const spb=60/tpl.bpm; let at=4; const segs=tpl.segs.map(s=>{ const o={...s,start:at,end:at+s.beats,hits:0,won:false,hold:0,pops:[]}; if(s.targets) o.pops=s.targets.map(t=>({e:t[0],x:t[1],y:t[2],done:0})); at+=s.beats; return o; });
+  return {spb, segs, total:at+4, t0:0, energy:0, frames:0, paused:false, resumeAt:0, gestHold:0, gestLock:0, parts:[], score:0, maxScore:segs.reduce((a,s)=>a+(s.pops.length||1),0), streak:streakInfo().n, finished:false};
+}
+
+let rec=null, chunks=[], mime='';
+function startRecording(){
+  chunks=[]; rec=null;
+  try{
+    const vs=cvs.captureStream(30); const tracks=[...vs.getVideoTracks(), ...(dest?dest.stream.getAudioTracks():[])];
+    mime=['video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+    rec=new MediaRecorder(new MediaStream(tracks), mime?{mimeType:mime}:undefined);
+    rec.ondataavailable=e=>{ if(e.data&&e.data.size) chunks.push(e.data) };
+    rec.start(500);
+  }catch(e){ rec=null }
+}
+
+async function go(){
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    $('status').textContent='The camera only works when this opens from its web link (https). Open the link in Safari.'; return; }
+  $('status').textContent='Starting the camera…';
+  try{ audio(); await Promise.race([ac.resume(),new Promise(r=>setTimeout(r,1500))]); await startCam(); }
+  catch(e){ $('status').textContent='The camera needs permission. Tap Go again and allow it.'; return; }
+  $('home').classList.add('hidden'); $('pauseBtn').classList.remove('hidden');
+  run=buildRun(); run.t0=ac.currentTime+.15;
+  scheduleMusic(run.t0, run.spb, run.total, tpl.prog);
+  startRecording();
+}
+$('goBtn').onclick=go;
+$('bonusBtn').onclick=()=>{ bonus++; tpl=T[todaysIndex(bonus)]; showHome(); };
+$('againBtn').onclick=()=>{ showHome(); };
+$('doneBtn').onclick=()=>{ bonus=0; tpl=T[todaysIndex()]; showHome(); };
+
+function setPaused(p){
+  if(!run) return;
+  if(p){ run.paused=true; ac.suspend(); try{rec&&rec.state==='recording'&&rec.pause()}catch(e){} $('pauseBtn').textContent='▶'; }
+  else { run.resumeAt=performance.now()+3000; $('pauseBtn').textContent='⏸'; }
+}
+$('pauseBtn').onclick=()=>{ if(!run) return; if(run.paused&&!run.resumeAt) setPaused(false); else if(!run.paused) setPaused(true); };
+
+async function finish(){
+  const r=run; r.finished=true; $('pauseBtn').classList.add('hidden');
+  const energy=Math.round(r.frames? Math.min(100, r.energy/r.frames*900):0);
+  store.add({d:dayStr(new Date()), t:tpl.id, e:energy, s:r.score});
+  const s=streakInfo();
+  $('endStat').textContent=`Day ${s.n} 🔥 · Move power ${energy}`;
+  const stop = () => new Promise(res=>{ if(!rec||rec.state==='inactive') return res(); rec.onstop=res; try{rec.stop()}catch(e){res()} });
+  await stop(); run=null;
+  const v=$('replay');
+  if(chunks.length){ const blob=new Blob(chunks,{type:mime||'video/mp4'}); v.src=URL.createObjectURL(blob); v.dataset.ext=(mime.includes('mp4')?'mp4':'webm'); v._blob=blob; v.play().catch(()=>{}); $('saveBtn').parentElement.classList.remove('hidden'); }
+  else { v.removeAttribute('src'); $('saveBtn').parentElement.classList.add('hidden'); }
+  $('end').classList.remove('hidden');
+}
+$('saveBtn').onclick=async()=>{
+  const v=$('replay'); if(!v._blob) return;
+  const file=new File([v._blob],`daily-move-${dayStr(new Date())}.${v.dataset.ext}`,{type:v._blob.type});
+  try{ if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file]}); return; } }catch(e){ if(e.name==='AbortError') return; }
+  const a=document.createElement('a'); a.href=v.src; a.download=file.name; document.body.appendChild(a); a.click(); a.remove();
+};
+
+/* drawing */
+function washOver(name,alpha=1){
+  const w=WASH[name]; if(!w) return;
+  g.save(); g.globalCompositeOperation=w[1]; g.globalAlpha=w[2]*alpha; g.fillStyle=w[0]; g.fillRect(0,0,W,H); g.restore();
+}
+function label(txt,x,y,size,fill='#fff',stroke='rgba(0,0,0,.55)',rot=0){
+  g.save(); g.translate(x,y); g.rotate(rot); g.font=`800 ${size}px "Baloo 2",sans-serif`; g.textAlign='center'; g.textBaseline='middle';
+  g.lineJoin='round'; g.lineWidth=size*.16; g.strokeStyle=stroke; g.strokeText(txt,0,0); g.fillStyle=fill; g.fillText(txt,0,0); g.restore();
+}
+function sticker(txt,x,y,size,rot=-.08){
+  g.save(); g.translate(x,y); g.rotate(rot); g.font=`800 ${size}px "Baloo 2",sans-serif`;
+  const w=g.measureText(txt).width+size*.9, h=size*1.45;
+  g.fillStyle='#fff'; g.beginPath(); g.roundRect(-w/2,-h/2,w,h,h/2); g.fill();
+  g.fillStyle='#111'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(txt,0,2); g.restore();
+}
+function ghost(def,b,col,matched){
+  const a=b||{cx:W/2,cy:H*.3,sw:W*.15}; const pt=v=>[a.cx+v[0]*a.sw, a.cy+v[1]*a.sw];
+  const S={ls:[-.5,0],rs:[.5,0],lh:[-.35,2.2],rh:[.35,2.2],lk:[-.42,3.4],rk:[.42,3.4]};
+  g.save(); g.lineCap='round'; g.lineJoin='round'; g.strokeStyle=col; g.globalAlpha=matched?.95:.75; g.lineWidth=a.sw*.32; g.setLineDash(matched?[]:[a.sw*.35,a.sw*.25]);
+  const seg=(p,q)=>{ g.beginPath(); g.moveTo(...pt(p)); g.lineTo(...pt(q)); g.stroke(); };
+  seg(S.ls,S.rs); seg(S.ls,S.lh); seg(S.rs,S.rh); seg(S.lh,S.rh);
+  seg(S.ls,def.le); seg(def.le,def.lw); seg(S.rs,def.re); seg(def.re,def.rw);
+  const lk=[(S.lh[0]+def.la[0])/2,S.lk[1]], rk=[(S.rh[0]+def.ra[0])/2,S.rk[1]];
+  seg(S.lh,lk); seg(lk,def.la); seg(S.rh,rk); seg(rk,def.ra);
+  g.setLineDash([]); g.beginPath(); g.arc(...pt([0,-1]),a.sw*.45,0,7); g.stroke();
+  g.fillStyle=col; [def.lw,def.rw].forEach(v=>{ g.beginPath(); g.arc(...pt(v),a.sw*.28,0,7); g.fill(); });
+  g.restore();
+}
+function poseMatch(def,b){
+  const lw=P(15), rw=P(16); if(!b||!lw||!rw) return false;
+  const t1=[b.cx+def.lw[0]*b.sw,b.cy+def.lw[1]*b.sw], t2=[b.cx+def.rw[0]*b.sw,b.cy+def.rw[1]*b.sw];
+  const d=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1])/b.sw;
+  const best=Math.min(Math.max(d(lw,t1),d(rw,t2)), Math.max(d(lw,t2),d(rw,t1)));
+  return best<.8;
+}
+function burst(x,y,e){ for(let i=0;i<10;i++){ const a=Math.random()*7, sp=4+Math.random()*8; run.parts.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-3,life:1,e}); } }
+
+cvs.addEventListener('pointerdown',ev=>{
+  if(!run||pose) return;
+  const r=cvs.getBoundingClientRect(), x=(ev.clientX-r.left)*W/r.width, y=(ev.clientY-r.top)*H/r.height;
+  const s=cur(); if(!s) return;
+  if(s.pops) s.pops.forEach(p=>{ if(!p.done&&Math.hypot(p.x*W-x,p.y*H-y)<W*.12){ p.done=1; run.score++; popSound(); burst(x,y,p.e); } });
+  if(s.pose&&!s.won){ s.won=true; run.score++; winSound(); }
+});
+let beatNow=0;
+const cur=()=> run? run.segs.find(s=>beatNow>=s.start&&beatNow<s.end) : null;
+
+/* pause gesture: cross your arms in an X over your chest and hold */
+function crossed(){
+  const ls=lm&&lm[11], rs=lm&&lm[12], lw=lm&&lm[15], rw=lm&&lm[16], lh=lm&&lm[23];
+  if(!ls||!rs||!lw||!rw||!lh||lw.visibility<.5||rw.visibility<.5) return false;
+  const side=Math.sign(ls.x-rs.x), wristSide=Math.sign(lw.x-rw.x);
+  const chest=y=> y>Math.min(ls.y,rs.y)-.05 && y<lh.y;
+  return side!==0 && wristSide===-side && chest(lw.y) && chest(rw.y);
+}
+
+let lastVT=-1;
+function frame(){
+  requestAnimationFrame(frame);
+  const now=performance.now();
+  if(camReady && pose && cam.readyState>=2 && cam.currentTime!==lastVT){
+    lastVT=cam.currentTime;
+    try{ const r=pose.detectForVideo(cam,now); lastLm=lm; lm=r.landmarks&&r.landmarks[0]||null; }catch(e){}
+  }
+  if(!camReady){ g.fillStyle='#111'; g.fillRect(0,0,W,H); return; }
+  const f=fit();
+  g.save(); g.translate(W,0); g.scale(-1,1); g.drawImage(cam,W-f.ox-f.vw*f.sc,f.oy,f.vw*f.sc,f.vh*f.sc); g.restore();
+  if(!run) return;
+  const k=KINDS[tpl.kind], b=body();
+
+  /* movement energy */
+  if(lm&&lastLm&&b&&!run.paused){
+    let m=0; [15,16,23,24,27,28].forEach(i=>{ m+=Math.hypot(lm[i].x-lastLm[i].x,lm[i].y-lastLm[i].y); });
+    const fm=fit(), mv=m*fm.vw*fm.sc/b.sw/6; run.energy+=mv; run.frames++; run.live=(run.live||0)*.9+mv*.1;
+  }
+
+  /* gesture pause */
+  if(crossed()&&now>run.gestLock){ run.gestHold+=16; if(run.gestHold>800){ run.gestHold=0; run.gestLock=now+2500; if(run.paused&&!run.resumeAt) setPaused(false); else if(!run.paused) setPaused(true); } } else run.gestHold=Math.max(0,run.gestHold-32);
+
+  if(run.paused){
+    g.fillStyle='rgba(0,0,0,.55)'; g.fillRect(0,0,W,H);
+    if(run.resumeAt){
+      const left=Math.ceil((run.resumeAt-now)/1000);
+      if(left<=0){ run.resumeAt=0; run.paused=false; ac.resume(); try{rec&&rec.state==='paused'&&rec.resume()}catch(e){} }
+      else label(String(left),W/2,H/2,W*.4,k.c);
+    } else {
+      label('Paused',W/2,H*.42,W*.16);
+      label('Cross your arms again to carry on',W/2,H*.52,W*.05);
+      if(run.gestHold>0) { g.fillStyle=k.c; g.fillRect(W*.2,H*.58,W*.6*Math.min(1,run.gestHold/800),10); }
+    }
+    return;
+  }
+
+  beatNow=(ac.currentTime-run.t0)/run.spb;
+  const beatFrac=beatNow-Math.floor(beatNow), pulse=1+.08*Math.max(0,1-beatFrac*3);
+
+  if(beatNow<4){
+    const n=Math.floor(beatNow);
+    washOver('none');
+    if(beatNow>=0){ label(n<3?String(3-n):'GO!',W/2,H*.45,W*.38*pulse,k.c,k.ink); }
+    label(tpl.name,W/2,H*.16,W*.1); sticker(`🔥 ${run.streak}`,W*.18,H*.07,W*.05);
+    return;
+  }
+  if(beatNow>=run.total-4){
+    if(!run.finished){ const s=streakInfo(); const n=s.doneToday?s.n:s.n+1;
+      washOver('gold',.6); sticker(`Day ${n} 🔥`,W/2,H*.4,W*.11,-.1); label(`${run.score}/${run.maxScore}`,W/2,H*.56,W*.12,k.c,k.ink); label(tpl.name,W/2,H*.68,W*.07); }
+    if(beatNow>=run.total && !run.finished) finish();
+    return;
+  }
+
+  const s=cur(); if(!s) return;
+  const segBeat=beatNow-s.start;
+
+  if(tpl.kind==='pop'){
+    const all=s.pops.every(p=>p.done);
+    if(all) washOver(s.wash);
+    const pts=[15,16,25,26,27,28,0].map(P).filter(Boolean);
+    s.pops.forEach(p=>{
+      if(p.done) return;
+      const x=p.x*W, y=p.y*H;
+      if(pts.some(q=>Math.hypot(q[0]-x,q[1]-y)<W*.11)){ p.done=1; run.score++; popSound(); burst(x,y,p.e); if(s.pops.every(q=>q.done)) winSound(); return; }
+      g.save(); g.globalAlpha=.9; g.fillStyle='rgba(255,255,255,.35)'; g.beginPath(); g.arc(x,y,W*.1*pulse,0,7); g.fill(); g.restore();
+      g.font=`${W*.12*pulse}px sans-serif`; g.textAlign='center'; g.textBaseline='middle'; g.fillText(p.e,x,y+2);
+    });
+    label(all?'Unlocked! ✨':`Pop ${s.pops.filter(p=>!p.done).length} more`,W/2,H*.95,W*.06,all?k.c:'#fff',all?k.ink:'rgba(0,0,0,.55)');
+  }
+  if(tpl.kind==='shadow'){
+    const def=POSES[s.pose];
+    if(!s.won && poseMatch(def,b)){ s.hold+=16; if(s.hold>350){ s.won=true; run.score++; winSound(); } } else if(!s.won) s.hold=Math.max(0,s.hold-16);
+    if(s.won) washOver(s.wash);
+    ghost(def,b,s.won?'#fff':k.c,s.won);
+    if(s.won) label(s.word,W/2,H*.12,W*.13*pulse,k.c,k.ink,-.05);
+    else label('Copy the ghost!',W/2,H*.1,W*.075);
+    const dots=run.segs.length, gap=W*.05, sx=W/2-(dots-1)*gap/2;
+    run.segs.forEach((q,i)=>{ g.beginPath(); g.arc(sx+i*gap,H*.95,W*.015,0,7); g.fillStyle=q.won?k.c:'rgba(255,255,255,.5)'; g.fill(); });
+  }
+  if(tpl.kind==='dare'){
+    washOver(segBeat%2<1?s.wash:'none',.9);
+    const slam=Math.max(1,2.2-segBeat*4), size=Math.min(W*.22,W*1.6/Math.max(4,s.word.length));
+    label(s.word,W/2,H*.18,size*slam*pulse,'#fff',k.ink,-.04);
+    const i=run.segs.indexOf(s), nx=run.segs[i+1];
+    if(nx) label(`next: ${nx.word.toLowerCase()}`,W/2,H*.29,W*.05);
+    if(!s.won&&segBeat>3.5){ s.won=true; run.score++; }
+  }
+
+  /* particles */
+  run.parts=run.parts.filter(p=>p.life>0);
+  run.parts.forEach(p=>{ p.x+=p.vx; p.y+=p.vy; p.vy+=.5; p.life-=.03; g.globalAlpha=Math.max(0,p.life); g.font=`${W*.06}px sans-serif`; g.fillText(p.e,p.x,p.y); });
+  g.globalAlpha=1;
+
+  /* streak flame and move meter */
+  sticker(`🔥 ${run.streak}`,W*.18,H*.07,W*.05);
+  const lvl=Math.min(1,(run.live||0)*12);
+  g.fillStyle='rgba(0,0,0,.35)'; g.fillRect(W*.94,H*.3,W*.03,H*.4);
+  g.fillStyle=k.c; g.fillRect(W*.94,H*.7-H*.4*lvl,W*.03,H*.4*lvl);
+}
+requestAnimationFrame(frame);
+showHome();
+}
+</script>
+</body>
+</html>
